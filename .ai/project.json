@@ -53,6 +53,21 @@
       }
     },
     {
+      "id": "server-rs",
+      "path": "server-rs",
+      "role": "Rewrite of the server in Rust. Answers the routes that have moved and forwards the rest to the Go server.",
+      "language": "rust",
+      "entrypoint": "src/main.rs",
+      "database": "the same SQLite file and migrations as the server component",
+      "commands": {
+        "build": "cargo build --release",
+        "test": "cargo test",
+        "vet": "cargo clippy --all-targets -- -D warnings",
+        "formatCheck": "cargo fmt --check",
+        "parity": "python3 tests/parity.py <go binary> target/debug/kidrive"
+      }
+    },
+    {
       "id": "client",
       "path": "localdrive",
       "role": "Interface to the server. Holds nothing the server does not.",

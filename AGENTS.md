@@ -63,7 +63,12 @@ is already wrong.
 ```
 cd server     && go test ./... && go vet ./...
 cd localdrive && flutter analyze && flutter test
+cd server-rs  && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 ```
+
+**`server/` is being rewritten in Rust.** [`server-rs/README.md`](server-rs/README.md)
+lists which routes have moved. Change a moved route in both servers until the Go
+one is gone, and keep `server-rs/tests/parity.py` passing.
 
 **When the change is user visible, prove it against something running.** The
 end-to-end layer runs on TestSprite, and the judgement about when it is worth
@@ -213,6 +218,7 @@ server/
 localdrive/
   lib/core/            theme, router, services, shared widgets
   lib/features/        one directory per feature, ui and controllers together
+server-rs/             the rust server that is replacing server/, route by route
 photos-android/
   app/java/            native side of the on-device photo search app
   web/                 its interface and the models' worker
