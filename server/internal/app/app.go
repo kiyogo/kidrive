@@ -30,7 +30,6 @@ import (
 	"github.com/MultiX0/LocalDrive/server/internal/mounthelper"
 	"github.com/MultiX0/LocalDrive/server/internal/settings"
 	"github.com/MultiX0/LocalDrive/server/internal/shares"
-	"github.com/MultiX0/LocalDrive/server/internal/smartphotos"
 	"github.com/MultiX0/LocalDrive/server/internal/storage"
 	"github.com/MultiX0/LocalDrive/server/internal/thumbnails"
 	"github.com/MultiX0/LocalDrive/server/internal/uploads"
@@ -52,7 +51,6 @@ type App struct {
 	Scheduler *jobs.Scheduler
 	API       *httpapi.API
 	Uploads   *uploads.Store
-	Photos    *smartphotos.Service
 
 	handler http.Handler
 }
@@ -206,13 +204,11 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 		discoveryClient = discovery.NewLocalAnnouncer(log, portOf(cfg.Addr))
 	}
 
-	photos := smartphotos.New(database, filepath.Join(filepath.Dir(cfg.DBPath), "models"))
-
 	api, err := httpapi.New(httpapi.Deps{
 		Config: cfg, Log: log, DB: database, Auth: authSvc, Files: filesSvc,
 		Shares: sharesSvc, Libraries: libs, Settings: settingsSvc, Audit: auditLog,
 		Hub: hub, Pool: pool, Uploads: uploadStore, MountHelper: mountClient,
-		Discovery: discoveryClient, Thumbnails: generator, Photos: photos,
+		Discovery: discoveryClient, Thumbnails: generator,
 	})
 	if err != nil {
 		return nil, closeAll(database, hub, pool, err)
@@ -221,7 +217,7 @@ func New(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error
 	a := &App{
 		Config: cfg, Log: log, DB: database, Settings: settingsSvc, Auth: authSvc,
 		Files: filesSvc, Shares: sharesSvc, Libraries: libs, Hub: hub, Pool: pool,
-		Scheduler: scheduler, API: api, Uploads: uploadStore, Photos: photos,
+		Scheduler: scheduler, API: api, Uploads: uploadStore,
 		handler: api.Router(),
 	}
 
@@ -357,7 +353,6 @@ func (a *App) Close(ctx context.Context) error {
 	record(a.Pool.Close(ctx))
 	record(a.Hub.Close(ctx))
 	a.API.Close()
-	a.Photos.Close()
 	// Close checkpoints on its way out, once the readers holding the log open
 	// are gone. Doing it here as well only ever found the database still busy.
 	record(a.DB.Close())

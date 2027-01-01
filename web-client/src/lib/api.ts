@@ -251,7 +251,7 @@ class Client {
    * the credential in the query also writes it into anything that logs a url.
    * The header is both the working answer and the safer one.
    */
-  async bytes(path: string, signal?: AbortSignal, retry = true): Promise<Response> {
+  async bytes(path: string, signal?: AbortSignal): Promise<Response> {
     if (!this.server) throw new ApiError(0, "no_server", "No server is set.");
     const token =
       this.access || (typeof window === "undefined" ? "" : localStorage.getItem(KEY_ACCESS) ?? "");
@@ -259,10 +259,6 @@ class Client {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       signal,
     });
-    // a long job outlives the access token, so refresh once the way request() does
-    if (response.status === 401 && retry && this.refresh && (await this.refreshOnce())) {
-      return this.bytes(path, signal, false);
-    }
     if (!response.ok) {
       throw new ApiError(response.status, "download_failed", `The server returned ${response.status}.`);
     }
@@ -383,9 +379,6 @@ class Client {
   }
   post<T>(path: string, body?: unknown) {
     return this.request<T>("POST", path, { body });
-  }
-  put<T>(path: string, body?: unknown) {
-    return this.request<T>("PUT", path, { body });
   }
   patch<T>(path: string, body?: unknown) {
     return this.request<T>("PATCH", path, { body });

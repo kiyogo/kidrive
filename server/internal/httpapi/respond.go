@@ -15,7 +15,6 @@ import (
 	"github.com/MultiX0/LocalDrive/server/internal/models"
 	"github.com/MultiX0/LocalDrive/server/internal/settings"
 	"github.com/MultiX0/LocalDrive/server/internal/shares"
-	"github.com/MultiX0/LocalDrive/server/internal/smartphotos"
 )
 
 // maxJSONBody caps a request body. Uploads never come through here.
@@ -53,15 +52,11 @@ func writeError(w http.ResponseWriter, status int, code, message string) {
 func (a *API) fail(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, files.ErrNotFound), errors.Is(err, auth.ErrNotFound),
-		errors.Is(err, shares.ErrNotFound), errors.Is(err, libraries.ErrNotFound),
-		errors.Is(err, smartphotos.ErrNotFound):
+		errors.Is(err, shares.ErrNotFound), errors.Is(err, libraries.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "Mục này không tồn tại hoặc đã bị xóa")
 
-	case errors.Is(err, smartphotos.ErrInvalid):
-		writeError(w, http.StatusBadRequest, "invalid_request", "Dữ liệu chỉ mục ảnh không hợp lệ")
-
 	case errors.Is(err, files.ErrForbidden), errors.Is(err, auth.ErrForbidden),
-		errors.Is(err, shares.ErrForbidden), errors.Is(err, smartphotos.ErrForbidden):
+		errors.Is(err, shares.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "Bạn không có quyền thực hiện thao tác này")
 
 	case errors.Is(err, files.ErrQuota):
