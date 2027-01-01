@@ -25,6 +25,7 @@ import (
 	"github.com/MultiX0/LocalDrive/server/internal/mounthelper"
 	"github.com/MultiX0/LocalDrive/server/internal/settings"
 	"github.com/MultiX0/LocalDrive/server/internal/shares"
+	"github.com/MultiX0/LocalDrive/server/internal/smartphotos"
 	"github.com/MultiX0/LocalDrive/server/internal/thumbnails"
 	"github.com/MultiX0/LocalDrive/server/internal/uploads"
 	"github.com/MultiX0/LocalDrive/server/internal/ws"
@@ -51,6 +52,7 @@ type API struct {
 	mounts     *mounthelper.Client
 	discovery  discovery.Announcer
 	thumbs     *thumbnails.Generator
+	photos     *smartphotos.Service
 	apiLimiter *mw.Limiter
 	authLimit  *mw.Limiter
 	uploadSem  *mw.Semaphore
@@ -74,6 +76,7 @@ type Deps struct {
 	MountHelper *mounthelper.Client
 	Discovery   discovery.Announcer
 	Thumbnails  *thumbnails.Generator
+	Photos      *smartphotos.Service
 }
 
 // New builds the API and its tus handler.
@@ -86,7 +89,7 @@ func New(d Deps) (*API, error) {
 		cfg: d.Config, log: log, db: d.DB, auth: d.Auth, files: d.Files,
 		shares: d.Shares, libs: d.Libraries, settings: d.Settings, audit: d.Audit,
 		hub: d.Hub, pool: d.Pool, uploads: d.Uploads, mounts: d.MountHelper,
-		discovery: d.Discovery, thumbs: d.Thumbnails,
+		discovery: d.Discovery, thumbs: d.Thumbnails, photos: d.Photos,
 		apiLimiter: mw.NewLimiter(30, 90),
 		authLimit:  mw.NewLimiter(5, 30),
 		uploadSem:  mw.NewSemaphore(d.Config.MaxUploadConcurrency),
@@ -226,6 +229,15 @@ func (a *API) Router() http.Handler {
 
 				r.Get("/trash", a.handleListTrash)
 				r.Get("/activity", a.handleActivity)
+
+				r.Get("/photo-index", a.handleListPhotoIndex)
+				r.Put("/photo-index", a.handleSavePhotoIndex)
+				r.Delete("/photo-index/faces", a.handleForgetPhotoFaces)
+				r.Get("/photo-state", a.handleGetPhotoState)
+				r.Put("/photo-state", a.handleSavePhotoState)
+				r.Get("/photo-model", a.handlePhotoModelStatus)
+				r.Post("/photo-model", a.handleDownloadPhotoModel)
+				r.Get("/photo-model/{name}", a.handlePhotoModelFile)
 
 				r.Get("/storage/account", a.handleAccountStorageBreakdown)
 				r.Get("/libraries", a.handleListLibraries)

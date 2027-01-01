@@ -37,6 +37,7 @@
         "internal/shares": "shares, links, invitations",
         "internal/libraries": "storage locations and drives",
         "internal/settings": "server settings",
+        "internal/smartphotos": "photo search index per account, and the model files",
         "internal/storage": "content addressed bytes on disk",
         "internal/uploads": "resumable upload state",
         "internal/db": "connection and migrations",

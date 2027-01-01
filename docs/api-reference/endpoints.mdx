@@ -92,6 +92,21 @@ Present only for images the server has processed:
 Both are read from the file's header when it is first processed, alongside the
 thumbnail. A file the thumbnailer cannot render still gets them.
 
+## Photo search
+
+What a client worked out about each picture, stored per account. Rows are only
+ever returned to the account that wrote them.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/photo-index?after=&limit=` | Rows in node id order, `has_more` when there is another page |
+| PUT | `/photo-index` | `{"items":[{"node_id","data"}],"remove":[ids]}`, up to 100 items. Safe to repeat. |
+| DELETE | `/photo-index/faces` | Remove every face, group and name this account holds |
+| GET/PUT | `/photo-state` | Names of people and houses, and the account's choices |
+| GET | `/photo-model` | Whether the search model is on this server |
+| POST | `/photo-model` | Fetch the model from the internet, admin only |
+| GET | `/photo-model/{name}` | `clip-image.onnx` or `clip-text.onnx` |
+
 ## Uploads
 
 `POST /uploads` and `PATCH /uploads/{id}` implement the tus protocol. Send
