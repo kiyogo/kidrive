@@ -81,6 +81,34 @@ the reader.
 Flutter tests, no SDK on this machine" is useful. The same change claiming they
 passed is not, and it costs the reviewer their trust in the rest of it.
 
+## Push as you go
+
+**Push to GitHub as soon as a piece of work is done.** Finishing the code
+includes pushing it. Do not wait to be asked, and do not leave finished work
+only on the machine it was written on.
+
+**Push several times within one request, not once at the end.** Split the
+request into pieces that each make sense alone. For every piece: write it, run
+the checks that cover it, commit, push, then start the next. One large push at
+the end is the thing this rule exists to prevent.
+
+Everything under [Never](#never) still applies to each push. If a check fails or
+could not be run, say so in the commit message rather than leaving it out. If
+the push itself is refused, report it straight away and keep the commits.
+
+## Look at existing projects first
+
+**Do not write an unfamiliar feature from nothing.** Before starting, search
+GitHub for open source projects that already solve it and compare how two or
+three of them do it: the approach, the data model, the trade offs, and what
+their issues say went wrong.
+
+Then design it for this project. Say in the summary which projects were
+compared and what was taken from them. Comparing ideas is the point. Before
+copying code, check that its licence is compatible with this repository's MIT
+licence and keep its attribution. Adding a library still needs to be asked for,
+as [Ground rules](#ground-rules) says.
+
 ## Never
 
 - Commit a secret, a key, a keystore or a `.env`. Check `.gitignore` before
@@ -185,6 +213,9 @@ server/
 localdrive/
   lib/core/            theme, router, services, shared widgets
   lib/features/        one directory per feature, ui and controllers together
+photos-android/
+  app/java/            native side of the on-device photo search app
+  web/                 its interface and the models' worker
 docs/                  every documentation page
 .ai/                   machine readable project facts, and task playbooks
 ```
