@@ -13,7 +13,6 @@ export type Section =
   | "files"
   | "image"
   | "videos"
-  | "find"
   | "shared"
   | "recent"
   | "starred"
@@ -27,11 +26,10 @@ export type Section =
 /* The destinations name their string rather than carrying one, because a
    module level constant is built once and would freeze whichever language
    happened to be current then. */
-const primary: { id: Section; key?: keyof Strings; label?: string; glyph: Glyph }[] = [
+const primary: { id: Section; key: keyof Strings; glyph: Glyph }[] = [
   { id: "files", key: "myFiles", glyph: "home" },
   { id: "image", key: "gallery", glyph: "image" },
   { id: "videos", key: "videos", glyph: "video" },
-  { id: "find", label: "Tìm ảnh", glyph: "search" },
   { id: "shared", key: "sharedWithMe", glyph: "shared" },
   { id: "recent", key: "recent", glyph: "recent" },
   { id: "starred", key: "starred", glyph: "star" },
@@ -124,7 +122,7 @@ export function Shell({
   }, []);
 
   const isFormSubpage = pathname.includes("/add") || pathname.includes("/edit");
-  const isMoreActive = ["videos", "find", "recent", "starred", "trash", "storage", "settings", "search"].includes(section);
+  const isMoreActive = ["videos", "recent", "starred", "trash", "storage", "settings", "search"].includes(section);
   const shellFileInput = useRef<HTMLInputElement>(null);
   const shellFolderInput = useRef<HTMLInputElement>(null);
   const contentScrollRef = useRef<HTMLDivElement>(null);
@@ -518,7 +516,7 @@ export function Shell({
                   >
                     <Icon glyph={item.glyph} size={20} color={isSelected ? "var(--accent)" : "var(--fg-secondary)"} />
                     <span className="t-body-md" style={{ fontWeight: isSelected ? 600 : 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {item.key ? String(t[item.key]) : item.label}
+                      {String(t[item.key])}
                     </span>
                   </Tappable>
                 );
@@ -770,7 +768,7 @@ export function Shell({
                     color: "var(--fg-primary)",
                   }}
                 >
-                  {item.key ? String(t[item.key]) : item.label}
+                  {String(t[item.key])}
                 </span>
               </Tappable>
             );

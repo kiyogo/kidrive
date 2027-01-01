@@ -50,13 +50,6 @@ export const Api = {
   restoreVersion: (id: string, versionId: string) =>
     `${prefix}/nodes/${id}/versions/${versionId}/restore`,
 
-  // photo search
-  photoIndex: `${prefix}/photo-index`,
-  photoFaces: `${prefix}/photo-index/faces`,
-  photoState: `${prefix}/photo-state`,
-  photoModel: `${prefix}/photo-model`,
-  photoModelFile: (name: string) => `${prefix}/photo-model/${name}`,
-
   // sharing
   nodeShares: (id: string) => `${prefix}/nodes/${id}/shares`,
   createShare: (id: string) => `${prefix}/nodes/${id}/share`,
