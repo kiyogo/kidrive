@@ -1,0 +1,6 @@
+//! KiDrive's server, being rewritten from Go one route at a time.
+
+pub mod config;
+pub mod db;
+pub mod error;
+pub mod legacy;
