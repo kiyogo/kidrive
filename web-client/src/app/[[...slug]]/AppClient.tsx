@@ -14,6 +14,7 @@ import { TwoFactorSetup } from "@/components/auth/TwoFactorSetup";
 import { FilesBrowser } from "@/components/files/FilesBrowser";
 import { ActivityScreen, SettingsScreen, StorageScreen } from "@/components/settings/Settings";
 import { GalleryScreen, TransfersScreen } from "@/components/gallery/Gallery";
+import { PhotoSearchScreen } from "@/components/gallery/PhotoSearch";
 import { VideosScreen } from "@/components/gallery/VideosScreen";
 import { Preview } from "@/components/preview/Preview";
 import { SearchScreen } from "@/components/search/SearchScreen";
@@ -185,6 +186,7 @@ function parsePathToSection(
   if (first === "storage") return { section: "storage" };
   if (first === "image" || first === "gallery") return { section: "image" };
   if (first === "videos") return { section: "videos" };
+  if (first === "find") return { section: "find" };
   if (first === "shared") return { section: "shared", folderId: parts[1] };
   if (first === "recent") return { section: "recent" };
   if (first === "starred") return { section: "starred" };
@@ -379,6 +381,7 @@ function Drive({ initialSlug }: { initialSlug?: string[] }) {
     files: current.name,
     image: t.gallery,
     videos: t.videos,
+    find: "Tìm ảnh",
     shared: t.sharedWithMe,
     recent: t.recent,
     starred: t.starred,
@@ -426,6 +429,8 @@ function Drive({ initialSlug }: { initialSlug?: string[] }) {
         <GalleryScreen onOpen={openPreview} />
       ) : section === "videos" ? (
         <VideosScreen onOpen={openPreview} />
+      ) : section === "find" ? (
+        <PhotoSearchScreen onOpen={openPreview} />
       ) : section === "transfers" ? (
         <TransfersScreen />
       ) : section === "search" ? (
