@@ -65,7 +65,7 @@ const handlers = {
     if (what === 'image') { await imageNet?.release(); imageNet = null; }
   },
 
-  async analyze({ blob, basic, faces, clip, box }) {
+  async analyze({ blob, basic, faces, clip, box, parts }) {
     const bmp = await createImageBitmap(blob), out = {};
     const [X, Y, W, H] = box ? [box[0] * bmp.width, box[1] * bmp.height, box[2] * bmp.width, box[3] * bmp.height] : [0, 0, bmp.width, bmp.height];
     try {
@@ -73,6 +73,7 @@ const handlers = {
       if (basic) { out.print = fingerprint(full); out.sharp = sharpness(full); }
       if (faces) out.faces = await findFaces(full);
       if (clip) out.vec = await embedImage(bmp, X, Y, W, H);
+      if (parts) { out.parts = []; for (const [x, y, w, h] of parts) out.parts.push(await embedImage(bmp, x * bmp.width, y * bmp.height, w * bmp.width, h * bmp.height)); }
     } finally { bmp.close(); }
     return out;
   },
