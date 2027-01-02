@@ -7,6 +7,7 @@ const o = { bundle: true, minify: true, target: 'chrome100', absWorkingDir: root
 await build({ ...o, entryPoints: ['web/main.js'], outfile: out + '/app.js', format: 'iife' });
 await build({ ...o, entryPoints: ['web/worker.js'], outfile: out + '/worker.js', format: 'iife', conditions: ['onnxruntime-web-use-extern-wasm-not'], external: ['fs', 'path', 'url', 'worker_threads', 'perf_hooks', 'os', 'module', 'node:*'], define: { 'import.meta.url': '"https://appassets.androidplatform.net/worker.js"' } });
 const cp = (a, b) => fs.copyFileSync(a, path.join(out, b));
+fs.cpSync(root + '/web/font', out + '/font', { recursive: true });
 cp(root + '/web/index.html', 'index.html'); cp(root + '/web/app.css', 'app.css'); cp(root + '/web/vocab.txt', 'vocab.txt');
 cp(nm + '/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm', 'ort.wasm');
 for (const n of ['ssd_mobilenetv1_model', 'tiny_face_detector_model', 'face_landmark_68_model', 'face_recognition_model']) for (const e of ['.bin', '-weights_manifest.json']) cp(`${nm}/@vladmandic/face-api/model/${n}${e}`, `faces/${n}${e}`);
