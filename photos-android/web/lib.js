@@ -2,14 +2,15 @@
 import * as db from './db.js';
 import * as ai from './ai.js';
 import { call, on } from './kd.js';
-import { parse, plain } from './query.js';
+import { parse, plain, inDate, suggest, vocabulary } from './query.js';
+import * as R from './rank.js';
 import { distance } from './pixels.js';
 import { nearest, km, PLACES } from './places.js';
 
 export const S = {
   info: null, items: [], byId: new Map(), rec: new Map(), vec: new Map(), faces: new Map(), ents: new Map(), albums: new Map(),
-  set: { theme: 'auto', mode: 'auto', faces: false, ocr: 'docs', charge: false, cols: 3, started: false, recent: [] },
-  cats: null, job: { state: 'idle', done: 0, total: 0 },
+  set: { theme: 'auto', mode: 'auto', faces: false, ocr: 'docs', charge: false, cols: 3, started: false, recent: [], deep: true },
+  cats: null, texts: new Map(), learned: new Map(), job: { state: 'idle', done: 0, total: 0 },
 };
 const subs = new Set();
 export const subscribe = (f) => { subs.add(f); return () => subs.delete(f); };
@@ -36,6 +37,7 @@ export async function boot() {
   face.forEach((f) => S.faces.set(f.id, f)); ent.forEach((e) => S.ents.set(e.id, e)); album.forEach((a) => S.albums.set(a.id, a));
   const KV = Object.fromEntries(kv.map((x) => [x.k, x.v]));
   Object.assign(S.set, KV.set); S.cats = KV.cats || null;
+  S.texts = new Map(KV.texts || []); S.learned = new Map(KV.learned || []);
   // Lần trước app tắt giữa lúc xử lý ảnh này: bỏ qua để không lặp lại sự cố.
   if (KV.busy) { const r = S.rec.get(KV.busy.id); if (r) { r.bad = 1; await db.put('rec', r); } await db.del('kv', 'busy'); }
 }
@@ -88,9 +90,25 @@ export async function kick() {
   if (running) { again = true; return; }
   running = true;
   try {
-    do { again = false; await pass(); } while (again);
-    await regroup();
+    do { again = false; await pass(); if (!again) await regroup(); if (!again) await closer(); } while (again);
   } finally { running = false; state('idle'); }
+}
+
+let check = 0;
+/** Chờ tới lúc nên làm việc: không nóng máy, còn pin, người dùng không đang vuốt. */
+async function calm() {
+  while (true) {
+    if (again) return false;
+    if (S.job.user) { state('paused'); await sleep(500); continue; }
+    if (paused) { await sleep(400); continue; }
+    if (Date.now() > check) {
+      const p = await ai.power(); check = Date.now() + 20000;
+      const why = p.temp >= 43 ? 'hot' : !p.plugged && p.level < 20 ? 'battery' : S.set.charge && !p.plugged ? 'charge' : null;
+      if (why) { state(why); await sleep(5000); check = 0; continue; }
+    }
+    if (Date.now() - touched < (strong() ? 250 : 900)) { await sleep(200); continue; }
+    return true;
+  }
 }
 
 async function pass() {
@@ -100,21 +118,10 @@ async function pass() {
   if (S.info.modelReady && !S.cats) {
     try { await prepareCats(); again = true; return; } catch { S.job.error = 'Máy không đủ bộ nhớ cho tìm kiếm mô tả'; }
   }
-  let check = 0;
   const off = {}; // tính năng nào không chạy được thì tắt cho lượt này, ảnh vẫn được xử lý phần còn lại
   for (const m of list) {
     if (again) return;
-    while (true) {
-      if (S.job.user) { state('paused'); await sleep(500); continue; }
-      if (paused) { await sleep(400); continue; }
-      if (Date.now() > check) {
-        const p = await ai.power(); check = Date.now() + 20000;
-        const why = p.temp >= 43 ? 'hot' : !p.plugged && p.level < 20 ? 'battery' : S.set.charge && !p.plugged ? 'charge' : null;
-        if (why) { state(why); await sleep(5000); check = 0; if (again) return; continue; }
-      }
-      if (Date.now() - touched < (strong() ? 250 : 900)) { await sleep(200); continue; }
-      break;
-    }
+    if (!(await calm())) return;
     state('run');
     const t = todo(m);
     if (t) await one(m, t, off);
@@ -122,6 +129,36 @@ async function pass() {
     if (!strong()) await sleep(120);
   }
 }
+
+/**
+ * Lượt hai: xem thêm từng phần của ảnh, để thấy thứ nằm ở rìa hoặc nhỏ.
+ * Chạy sau cùng nên tìm kiếm dùng được ngay từ lượt đầu. Máy yếu chỉ làm khi cắm sạc.
+ */
+async function closer() {
+  if (!S.set.deep || !S.info.modelReady) return;
+  const level = strong() ? 3 : 2, list = S.items.filter((m) => S.vec.has(m.id) && (S.rec.get(m.id).k || 1) < level && m.w && m.h);
+  if (!list.length || (!strong() && !(await ai.power()).plugged)) return;
+  S.job.total = list.length; S.job.done = 0; S.job.deep = true;
+  try {
+    await ai.loadImage();
+    for (const m of list) {
+      if (!(await calm())) return;
+      state('run');
+      const r = S.rec.get(m.id), parts = R.tiles(m.w, m.h, level === 3);
+      try {
+        if (parts.length) {
+          const { parts: vs } = await ai.analyze(m.id, strong() ? 800 : 448, { parts }), e = new Int8Array(R.DIM * (1 + vs.length));
+          e.set(S.vec.get(m.id).subarray(0, R.DIM)); vs.forEach((v, i) => e.set(toInt8(v), R.DIM * (i + 1)));
+          S.vec.set(m.id, e); await db.put('vec', { id: m.id, e });
+        }
+        r.k = level; await db.put('rec', r);
+      } catch { r.k = level; }
+      S.job.done++; emit('job');
+      if (!strong()) await sleep(150);
+    }
+  } catch { S.job.error = 'Máy không đủ bộ nhớ để xem kỹ từng phần ảnh'; } finally { S.job.deep = false; if (!strong()) await ai.free('image'); }
+}
+const toInt8 = (v) => Int8Array.from(v, (x) => Math.round(Math.max(-1, Math.min(1, x)) * 127));
 
 async function one(m, t, off) {
   const r = S.rec.get(m.id);
@@ -137,7 +174,7 @@ async function one(m, t, off) {
     if (t.basic || faces || clip) {
       const o = await ai.analyze(m.id, strong() ? 800 : 560, { basic: t.basic, faces, clip });
       if (o.print) { r.p = o.print; r.s = o.sharp; }
-      if (o.vec) { const e = Int8Array.from(o.vec, (x) => Math.round(Math.max(-1, Math.min(1, x)) * 127)); S.vec.set(m.id, e); await db.put('vec', { id: m.id, e }); r.cat = category(e); }
+      if (o.vec) { const e = toInt8(o.vec); delete r.k; S.vec.set(m.id, e); await db.put('vec', { id: m.id, e }); r.cat = category(e); }
       if (o.faces && S.set.faces) { r.f = 1; r.n = o.faces.length; for (const f of o.faces) await addFace(m.id, f); }
     }
     t.text = r.t === undefined && !isVideo(m) && textWanted(m, r);
@@ -149,10 +186,9 @@ async function one(m, t, off) {
 }
 
 // ---------- Vector ----------
-const dotQ = (e, q) => { let s = 0; for (let i = 0; i < e.length; i++) s += e[i] * q[i]; return s / 127; };
-const dotE = (a, b) => { let s = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { s += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return s / (Math.sqrt(x * y) || 1); };
+const dotE = (a, b) => R.alike(a, b);
 function category(e) {
-  const z = S.cats.map((c) => Math.exp(100 * dotQ(e, c))), sum = z.reduce((a, b) => a + b, 0), i = z.indexOf(Math.max(...z));
+  const z = S.cats.map((c) => Math.exp(100 * R.whole(e, c))), sum = z.reduce((a, b) => a + b, 0), i = z.indexOf(Math.max(...z));
   return z[i] / sum > 0.45 ? CATS[i][0] : '';
 }
 export async function prepareCats() {
@@ -254,43 +290,102 @@ async function regroup() {
 }
 
 // ---------- Tìm kiếm ----------
-export async function search(text) {
-  const q = parse(text, { people: people(1), houses: houses(), albums: [...S.albums.values()], places: PLACES.map((p) => p.name) });
-  const sets = q.chips.map((c) => {
-    if (c.kind === 'person' || c.kind === 'house') { const s = new Set(entity(c.id)?.ids); return (m) => s.has(m.id); }
-    if (c.kind === 'album') { const s = new Set(S.albums.get(c.id).ids); return (m) => s.has(m.id); }
-    if (c.kind === 'date') return (m) => m.time >= c.from && m.time < c.to;
-    if (c.kind === 'place') return (m) => S.rec.get(m.id)?.near === c.id;
-    if (c.kind === 'count') return (m) => S.rec.get(m.id)?.n === c.n;
-    if (c.kind === 'text') return (m) => hay(m).includes(c.text);
-    return c.type === 'video' ? isVideo : c.type === 'fav' ? (m) => S.rec.get(m.id)?.fav : isShot;
-  });
-  const pool = S.items.filter((m) => sets.every((f) => f(m)));
-  const res = { q, ids: pool.map((m) => m.id), needModel: false, ranked: false };
-  if (!q.rest) return res;
-  const key = plain(q.rest), hits = pool.filter((m) => hay(m).includes(key)).map((m) => m.id);
-  res.ids = hits;
-  if (!q.en) return res;
-  if (!S.info.modelReady) { res.needModel = true; return res; }
-  const [a, b] = await ai.embedText(['a photo of ' + q.en, q.en]);
+const context = (skip) => ({ people: people(1), houses: houses(), albums: [...S.albums.values()], places: PLACES.map((p) => p.name), faces: S.set.faces, skip });
+function keep(c) {
+  if (c.kind === 'person' || c.kind === 'house') { const s = new Set(entity(c.id)?.ids); return (m) => s.has(m.id); }
+  if (c.kind === 'album') { const s = new Set(S.albums.get(c.id).ids); return (m) => s.has(m.id); }
+  if (c.kind === 'date') return (m) => inDate(c, m.time);
+  if (c.kind === 'place') return (m) => S.rec.get(m.id)?.near === c.id;
+  if (c.kind === 'count') return (m) => S.rec.get(m.id)?.n === c.n;
+  if (c.kind === 'text') return (m) => hay(m).includes(c.text);
+  return { video: isVideo, fav: (m) => S.rec.get(m.id)?.fav, screenshot: isShot, tall: (m) => m.h > m.w * 1.1, wide: (m) => m.w > m.h * 1.1, pano: (m) => Math.max(m.w, m.h) > 2 * Math.min(m.w, m.h) && !isShot(m) }[c.type];
+}
+
+/** Vector của câu chữ, nhớ lại giữa các lần mở app: câu đã tìm thì ra ngay, khỏi nạp model. */
+async function textVec(phrase) {
+  const hit = S.texts.get(phrase);
+  if (hit) { S.texts.delete(phrase); S.texts.set(phrase, hit); return hit; }
+  const vs = await ai.embedText([`a photo of ${phrase}`, phrase, `a close-up photo of ${phrase}`]), v = vs[0].map((x, i) => (x + vs[1][i] + 0.5 * vs[2][i]) / 2.5), n = Math.hypot(...v), u = v.map((x) => x / n);
+  S.texts.set(phrase, u);
+  while (S.texts.size > 300) S.texts.delete(S.texts.keys().next().value);
+  clearTimeout(saving); saving = setTimeout(() => db.put('kv', { k: 'texts', v: [...S.texts] }), 2000);
   if (!strong()) { clearTimeout(idle); idle = setTimeout(() => ai.free('text'), 60000); }
-  const seen = new Set(hits);
-  res.ids = [...hits, ...rank(pool, a.map((v, i) => (v + b[i]) / 2), 0.055).filter((i) => !seen.has(i))]; res.ranked = true;
-  return res;
+  return u;
 }
-let idle;
+let idle, saving;
+/** Nạp sẵn model chữ khi mở trang Tìm, để câu đầu tiên không phải chờ. */
+export function warm() { if (S.info.modelReady && S.vec.size) ai.loadText().then(() => { if (!strong()) { clearTimeout(idle); idle = setTimeout(() => ai.free('text'), 60000); } }, () => {}); }
+
+const lessonKey = (q) => [...q.alts.map((a) => a.en), ...q.not.map((n) => '-' + n)].join('|');
+/** skip: nhãn bộ lọc người dùng đã gỡ. Kết quả: { q, sections:[{title, ids}], count, … } */
+export async function search(text, skip = []) {
+  const q = parse(text, context(skip)), tests = q.chips.map(keep), pool = S.items.filter((m) => tests.every((f) => f(m)));
+  const res = { q, sections: [], needModel: false, ranked: false, waiting: 0, key: lessonKey(q) };
+  const done = () => { res.count = res.sections.reduce((n, s) => n + s.ids.length, 0); return res; };
+  if (!q.rest && !q.not.length) { res.sections = [{ ids: pool.map((m) => m.id) }]; return done(); }
+
+  const words = wordHits(pool, q.rest);
+  if (!q.alts.length && !q.not.length) { res.sections = [{ ids: [...words.exact, ...words.loose] }]; return done(); }
+  if (!S.info.modelReady) { res.needModel = true; res.sections = [{ ids: [...words.exact, ...words.loose] }]; return done(); }
+
+  const alts = []; for (const a of q.alts) { const concepts = []; for (const c of a.concepts) concepts.push(await textVec(c)); alts.push({ full: await textVec(a.en), concepts }); }
+  const not = []; for (const n of q.not) not.push(await textVec(n));
+  const lesson = S.learned.get(res.key) || { like: [], unlike: [] }, vecs = (ids) => ids.map((i) => S.vec.get(i)).filter(Boolean), hide = new Set(lesson.unlike);
+  const items = pool.filter((m) => S.vec.has(m.id) && !hide.has(m.id)).map((m) => ({ id: m.id, e: S.vec.get(m.id) }));
+  const { top, more } = R.split(R.score(items, { alts, not, like: vecs(lesson.like), unlike: vecs(lesson.unlike), base: S.cats }));
+  const seen = new Set(), fresh = (l) => l.filter((i) => !seen.has(i) && seen.add(i));
+  res.ranked = true; res.waiting = S.items.length - S.vec.size; res.lesson = lesson;
+  res.sections = [
+    { title: 'Có chữ này trong ảnh', ids: fresh(words.exact) }, { title: 'Khớp nhất', ids: fresh([...lesson.like.filter((i) => S.byId.has(i)), ...top.map((x) => x.id)]) },
+    { title: 'Có thể liên quan', ids: fresh([...more.map((x) => x.id), ...(q.unknown.length || !top.length ? words.loose : [])]) },
+  ].filter((s) => s.ids.length);
+  return done();
+}
+
+/** Ghi nhớ ảnh đúng ý hoặc không đúng ý cho một câu tìm. */
+export async function teach(key, ids, good) {
+  const l = S.learned.get(key) || { like: [], unlike: [] }, [to, from] = good ? ['like', 'unlike'] : ['unlike', 'like'], s = new Set(ids);
+  l[to] = [...new Set([...ids, ...l[to]])].slice(0, 24); l[from] = l[from].filter((i) => !s.has(i));
+  S.learned.delete(key); S.learned.set(key, l);
+  while (S.learned.size > 200) S.learned.delete(S.learned.keys().next().value);
+  await db.put('kv', { k: 'learned', v: [...S.learned] });
+}
+export async function unteach(key) { S.learned.delete(key); await db.put('kv', { k: 'learned', v: [...S.learned] }); }
+
+const flat = (s) => s.toLowerCase().normalize('NFC').replace(/\s+/g, ' ');
 const hay = (m) => { const r = S.rec.get(m.id); return (r.ht ??= plain(m.name + ' ' + m.bucket + ' ' + (r.t || '').replace(/\s+/g, ' '))); };
-/** Giữ các ảnh sát điểm cao nhất và vượt hẳn mức trung bình của thư viện. */
-function rank(pool, q, band) {
-  const sc = pool.filter((m) => S.vec.has(m.id)).map((m) => [m.id, dotQ(S.vec.get(m.id), q)]).sort((x, y) => y[1] - x[1]);
-  if (!sc.length) return [];
-  const avg = sc.reduce((s, x) => s + x[1], 0) / sc.length, cut = Math.max(sc[0][1] - band, sc.length > 20 ? avg : -1);
-  return sc.filter((x) => x[1] >= cut).slice(0, 300).map((x) => x[0]);
+/** exact: đúng cả cụm, đúng dấu. loose: đủ các từ nhưng rời nhau hoặc khác dấu. */
+function wordHits(pool, rest) {
+  const out = { exact: [], loose: [] }, want = flat(rest), bare = plain(rest), marked = want !== bare, list = bare.split(' ').filter((w) => w.length > 1);
+  if (bare.length < 2) return out;
+  const edge = (s) => new RegExp(`(^|[^\\p{L}\\p{N}])${s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'u'), phrase = edge(bare), each = list.map(edge), strict = marked && edge(want);
+  for (const m of pool) {
+    const h = hay(m);
+    if (phrase.test(h)) { const t = S.rec.get(m.id).t || ''; (!strict || strict.test(flat(m.name + ' ' + m.bucket + ' ' + t)) ? out.exact : out.loose).push(m.id); }
+    else if (each.length > 1 && each.every((w) => w.test(h))) out.loose.push(m.id);
+  }
+  return out;
 }
+
+/** Những thứ gợi ý khi gõ: cái có thật trong máy đứng trước từ vựng chung. */
+export function hints(text) {
+  const pool = [
+    ...people(1).filter((p) => p.name).map((p) => ({ label: p.name, icon: 'user' })), ...houses().filter((h) => h.name).map((h) => ({ label: h.name, icon: 'house' })),
+    ...[...S.albums.values()].map((a) => ({ label: a.name, icon: 'album' })), ...places().map((p) => ({ label: p.name, icon: 'pin' })),
+    ...['hôm nay', 'hôm qua', 'tuần trước', 'tháng này', 'tháng trước', 'năm nay', 'năm ngoái', 'gần đây', 'Tết', 'Trung thu', 'Giáng sinh', 'mùa hè', 'cuối tuần trước'].map((label) => ({ label, icon: 'cal' })),
+    ...['ảnh màn hình', 'video', 'yêu thích', 'không có người', 'ảnh dọc', 'ảnh ngang'].map((label) => ({ label, icon: 'images' })), ...vocabulary.map((label) => ({ label, icon: 'search' })),
+  ];
+  return suggest(text, pool);
+}
+
 export async function similar(id, box) {
   await ai.loadImage();
-  const o = await ai.analyze(id, box ? 1400 : 640, { clip: true, box });
-  return rank(S.items.filter((m) => m.id !== id), o.vec, 0.22).slice(0, 120);
+  const own = S.vec.get(id), e = !box && own ? own.subarray(0, R.DIM) : toInt8((await ai.analyze(id, box ? 1400 : 640, { clip: true, box })).vec);
+  const all = S.items.filter((m) => m.id !== id && S.vec.has(m.id)).map((m) => ({ id: m.id, s: R.alike(e, S.vec.get(m.id), true) })).sort((a, b) => b.s - a.s);
+  if (!all.length) return [];
+  // Ngưỡng theo chính thư viện: giữ phần nổi hẳn lên, nhưng luôn cho xem ít nhất 6 ảnh gần nhất.
+  const m = all.reduce((s, x) => s + x.s, 0) / all.length, d = Math.sqrt(all.reduce((s, x) => s + (x.s - m) ** 2, 0) / all.length), cut = Math.max(m + 1.3 * d, all[0].s - 0.25);
+  return all.filter((x, i) => i < 6 || x.s >= cut).slice(0, 120).map((x) => x.id);
 }
 
 // ---------- Nhóm ảnh ----------
