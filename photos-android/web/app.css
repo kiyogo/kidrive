@@ -28,7 +28,7 @@ html:not(.lite) .glass{backdrop-filter:blur(22px) saturate(1.7);-webkit-backdrop
 .pill{height:38px;border-radius:19px;padding:0 15px;font-size:15px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
 .ic{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;flex:none}
 /* đầu trang */
-.veil{position:absolute;left:0;right:0;top:0;z-index:3;padding:calc(var(--top) + 10px) 16px 30px;display:flex;align-items:center;gap:8px;pointer-events:none;background:linear-gradient(var(--bg) 25%,color-mix(in srgb,var(--bg) 70%,transparent) 62%,transparent)}
+.veil{position:absolute;left:0;right:0;top:0;z-index:3;padding:calc(var(--top) + 10px) 16px 30px;display:flex;align-items:center;gap:8px;pointer-events:none;background:linear-gradient(var(--bg) 60%,transparent);background:linear-gradient(var(--bg) 25%,color-mix(in srgb,var(--bg) 70%,transparent) 62%,transparent)}
 .veil>*{pointer-events:auto}.veil h1{flex:1;font-size:27px;font-weight:700;letter-spacing:-.03em;line-height:1.15;min-width:0;pointer-events:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .nav{position:absolute;left:0;right:0;top:0;z-index:3;height:calc(var(--top) + 54px);padding:calc(var(--top) + 8px) 12px 8px;display:flex;align-items:center;gap:8px}
 .nav::before{content:"";position:absolute;inset:0;z-index:-1;background:var(--glass);border-bottom:.5px solid var(--line);opacity:0;transition:opacity .2s}
