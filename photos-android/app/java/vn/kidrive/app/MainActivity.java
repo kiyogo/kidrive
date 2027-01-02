@@ -14,7 +14,9 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -23,6 +25,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 import java.util.ArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -38,12 +41,21 @@ public final class MainActivity extends Activity {
     private LocalServer server;
     private String permissionCall, trashCall;
     private volatile boolean downloading;
+    private boolean small;
+    private String insets = "{}";
+    /** Nội dung nằm dưới thanh trạng thái và thanh điều hướng; giao diện tự chừa chỗ. */
+    private static final int EDGE = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         media = new Media(this);
         models = new ModelStore(this);
-        server = new LocalServer(getAssets(), media, models);
+        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        small = am.isLowRamDevice() || am.getMemoryClass() < 192;
+        server = new LocalServer(getAssets(), media, models, small ? 12 : 40);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        getWindow().getDecorView().setSystemUiVisibility(EDGE);
         createWeb();
     }
 
@@ -71,7 +83,23 @@ public final class MainActivity extends Activity {
                 return true;
             }
         });
-        setContentView(web);
+        if (!small) s.setOffscreenPreRaster(true);
+        final FrameLayout root = new FrameLayout(this);
+        root.addView(web, new FrameLayout.LayoutParams(-1, -1));
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                float d = getResources().getDisplayMetrics().density;
+                int bottom = in.getSystemWindowInsetBottom();
+                // Cao hơn hẳn thanh điều hướng thì đó là bàn phím: thu nhỏ trang thay vì để nó bị che.
+                boolean keyboard = bottom > 140 * d;
+                v.setPadding(in.getSystemWindowInsetLeft(), 0, in.getSystemWindowInsetRight(), keyboard ? bottom : 0);
+                insets = "{top:" + in.getSystemWindowInsetTop() / d + ",bottom:" + (keyboard ? 0 : bottom / d) + ",keyboard:" + keyboard + "}";
+                js("window.__kd&&__kd.event('insets'," + insets + ")");
+                return in.consumeSystemWindowInsets();
+            }
+        });
+        setContentView(root);
+        root.requestApplyInsets();
         web.loadUrl(LocalServer.HOME);
     }
 
@@ -102,7 +130,7 @@ public final class MainActivity extends Activity {
     private void dispatch(final String call, String method, final JSONObject a) throws Exception {
         switch (method) {
             case "info": reply(call, info()); break;
-            case "list": reply(call, media.list(false)); break;
+            case "list": server.forget(); reply(call, media.list(false)); break;
             case "listTrash": reply(call, media.list(true)); break;
             case "location": reply(call, media.location(a.getString("id"))); break;
             case "permission":
@@ -144,6 +172,13 @@ public final class MainActivity extends Activity {
                 reply(call, true);
                 break;
             case "theme": theme(a.getString("color"), a.getBoolean("light")); reply(call, true); break;
+            case "insets": js("__kd.event('insets'," + insets + ")"); reply(call, true); break;
+            case "haptic":
+                runOnUiThread(new Runnable() { public void run() {
+                    if (web != null) web.performHapticFeedback(a.optBoolean("strong") ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.CLOCK_TICK);
+                } });
+                reply(call, true);
+                break;
             case "awake": awake(a.getBoolean("on")); reply(call, true); break;
             case "power": reply(call, power()); break;
             case "modelDownload": download(call); break;
@@ -247,11 +282,15 @@ public final class MainActivity extends Activity {
 
     private void theme(final String color, final boolean light) {
         runOnUiThread(new Runnable() { public void run() {
-            int c = Color.parseColor(color), f = 0;
+            int c = Color.parseColor(color), f = EDGE;
             if (light) f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             if (light && Build.VERSION.SDK_INT >= 26) f |= 0x10; // SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-            getWindow().setStatusBarColor(c);
-            getWindow().setNavigationBarColor(light && Build.VERSION.SDK_INT < 26 ? Color.BLACK : c);
+            getWindow().setStatusBarColor(Color.TRANSPARENT);
+            // Android 7 không đổi được màu nút điều hướng, nên nền sáng phải có dải tối sau nút.
+            getWindow().setNavigationBarColor(light && Build.VERSION.SDK_INT < 26 ? 0x66000000 : Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 29) try {
+                android.view.Window.class.getMethod("setNavigationBarContrastEnforced", boolean.class).invoke(getWindow(), false);
+            } catch (Exception ignored) { /* chỉ là chuyện màu sắc */ }
             getWindow().getDecorView().setSystemUiVisibility(f);
             web.setBackgroundColor(c);
         } });

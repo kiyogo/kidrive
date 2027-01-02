@@ -3,6 +3,7 @@ package vn.kidrive.app;
 import android.content.res.AssetManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.util.LruCache;
 import android.webkit.WebResourceResponse;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,14 +19,36 @@ final class LocalServer {
     private final AssetManager assets;
     private final Media media;
     private final ModelStore models;
+    /** Ảnh nhỏ đã nén sẵn: cuộn lại đoạn vừa xem thì không phải giải mã lần nữa. */
+    private final LruCache<String, byte[]> thumbs;
 
-    LocalServer(AssetManager a, Media m, ModelStore s) { assets = a; media = m; models = s; }
+    LocalServer(AssetManager a, Media m, ModelStore s, int cacheMb) {
+        assets = a;
+        media = m;
+        models = s;
+        thumbs = new LruCache<String, byte[]>(cacheMb << 20) {
+            @Override protected int sizeOf(String k, byte[] v) { return v.length; }
+        };
+    }
+
+    /** Ảnh có thể đã được sửa ở ứng dụng khác trong lúc app chạy nền. */
+    void forget() { thumbs.evictAll(); }
+
+    private WebResourceResponse thumb(String id, int size) throws Exception {
+        String key = size + id;
+        byte[] b = thumbs.get(key);
+        if (b == null) {
+            b = encode(media.thumb(id, size), 80);
+            thumbs.put(key, b);
+        }
+        return ok("image/jpeg", new ByteArrayInputStream(b), true);
+    }
 
     WebResourceResponse handle(Uri u) {
         if (!"https".equals(u.getScheme()) || !HOST.equals(u.getHost())) return fail(403, "Forbidden");
         String path = u.getPath() == null ? "/" : u.getPath();
         try {
-            if (path.startsWith("/thumb/")) return jpeg(media.thumb(path.substring(7), num(u, "s", 256)), 82);
+            if (path.startsWith("/thumb/")) return thumb(path.substring(7), num(u, "s", 256));
             if (path.startsWith("/img/")) return jpeg(media.image(path.substring(5), num(u, "s", 1600)), 90);
             if (path.startsWith("/crop/")) {
                 return jpeg(media.crop(path.substring(6), dec(u, "x"), dec(u, "y"), dec(u, "w"), dec(u, "h"),
@@ -50,9 +73,13 @@ final class LocalServer {
     private static float dec(Uri u, String k) { return Float.parseFloat(u.getQueryParameter(k)); }
 
     private static WebResourceResponse jpeg(Bitmap b, int q) {
+        return ok("image/jpeg", new ByteArrayInputStream(encode(b, q)), true);
+    }
+
+    private static byte[] encode(Bitmap b, int q) {
         ByteArrayOutputStream o = new ByteArrayOutputStream(65536);
         b.compress(Bitmap.CompressFormat.JPEG, q, o);
-        return ok("image/jpeg", new ByteArrayInputStream(o.toByteArray()), true);
+        return o.toByteArray();
     }
 
     private static String mime(String p) {
