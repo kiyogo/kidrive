@@ -8,7 +8,8 @@ import { api, ApiError } from "../api";
 import { Api } from "../endpoints";
 import type { NodeModel } from "../models";
 import * as ai from "./worker";
-import { parse, plain } from "./query";
+import { inDate, parse, plain } from "./query";
+import { score, split } from "./rank";
 import { distance } from "./pixels";
 
 /** Một khuôn mặt như lưu trên máy chủ: b khung, s độ chắc, d vector, g nhóm người. */
@@ -262,20 +263,28 @@ class PhotoStore {
     const q = parse(text, { people: this.people, houses: this.houses, albums: [], places: [], now: new Date() });
     const tests = q.chips.map((c): ((n: NodeModel) => boolean) => {
       if (c.kind === "person" || c.kind === "house") { const s = new Set(this.group(c.id!)?.ids); return (n) => s.has(n.id); }
-      if (c.kind === "date") return (n) => when(n) >= c.from! && when(n) < c.to!;
+      if (c.kind === "date") return (n) => inDate(c, when(n));
       if (c.kind === "count") return (n) => { const r = this.rows.get(n.id); return !!r?.f && (r.faces?.length ?? 0) === c.n; };
       if (c.kind === "text") return (n) => this.hay(n).includes(c.text!);
+      if (c.type === "tall" || c.type === "wide" || c.type === "pano") return (n) => {
+        const a = (n.image_width ?? 0) / (n.image_height || Infinity);
+        return !!a && (c.type === "tall" ? a < 0.9 : c.type === "wide" ? a > 1.1 : Math.max(a, 1 / a) > 2 && !shot(n));
+      };
       return c.type === "fav" ? (n) => !!n.starred : c.type === "screenshot" ? shot : () => false;
     });
     const pool = this.nodes.filter((n) => tests.every((f) => f(n)));
     const out: SearchResult = { ids: pool.map((n) => n.id), chips: q.chips, rest: q.rest, unknown: q.unknown, ranked: false, needModel: false, waiting: 0 };
-    if (!q.rest) return out;
-    const key = plain(q.rest), hits = pool.filter((n) => this.hay(n).includes(key)).map((n) => n.id);
+    if (!q.rest && !q.not.length) return out;
+    const key = plain(q.rest), hits = key ? pool.filter((n) => this.hay(n).includes(key)).map((n) => n.id) : [];
     out.ids = hits;
-    if (!q.en) return out;
+    if (!q.alts.length && !q.not.length) return out;
     if (!this.model.ready) return { ...out, needModel: true };
-    const [a, b] = await ai.embedText(["a photo of " + q.en, q.en]), seen = new Set(hits);
-    out.ids = [...hits, ...this.rank(pool, a.map((v, i) => (v + b[i]) / 2), 0.055).filter((i) => !seen.has(i))];
+    const phrases = [...new Set([...q.alts.flatMap((x) => [x.en, ...x.concepts]), ...q.not])], raw = await ai.embedText(phrases.flatMap((t) => ["a photo of " + t, t]));
+    const vec = (t: string) => { const i = phrases.indexOf(t) * 2; return raw[i].map((v, k) => (v + raw[i + 1][k]) / 2); }, seen = new Set(hits);
+    const { top, more } = split(score(pool.filter((n) => this.vecs.has(n.id)).map((n) => ({ id: n.id, e: this.vecs.get(n.id)! })), {
+      alts: q.alts.map((x) => ({ full: vec(x.en), concepts: x.concepts.map(vec) })), not: q.not.map(vec), base: this.cats ?? [],
+    }));
+    out.ids = [...hits, ...[...top, ...more].map((x) => x.id).filter((i) => !seen.has(i))];
     return { ...out, ranked: true, waiting: this.nodes.length - this.vecs.size };
   }
   private hay(n: NodeModel) { return this.memo("hay" + n.id, () => plain(`${n.name} ${this.textOf(n.id).replace(/\s+/g, " ")}`)); }
